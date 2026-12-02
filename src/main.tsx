@@ -1,6 +1,8 @@
 import { StrictMode, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MarkdownContent } from './MarkdownContent';
+import { InterviewChat } from './InterviewChat';
+import { request, getError } from './api';
 import './styles.css';
 
 type Mode = 'hint' | 'check' | 'explain';
@@ -29,16 +31,6 @@ function Icon({ name, size = 19 }: { name: IconName; size?: number }) {
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
 }
 
-async function request<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
-  const response = await fetch(path, {
-    method,
-    ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
-  });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || '请求失败。');
-  return data;
-}
-
 const modes: { value: Mode; title: string }[] = [
   { value: 'hint', title: '给我提示' }, { value: 'check', title: '检查答案' }, { value: 'explain', title: '直接看解释' },
 ];
@@ -52,7 +44,6 @@ function CheckResultDot({ verdict }: { verdict?: CheckVerdict }) {
 }
 
 const formatDate = (value: number) => new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' }).format(value);
-const getError = (error: unknown) => error instanceof Error ? error.message : '操作失败，请重试。';
 
 function Editor({ question, aiMode, onUpdate, onAssistant }: {
   question: Question; aiMode: AIMode;
@@ -76,6 +67,7 @@ function Editor({ question, aiMode, onUpdate, onAssistant }: {
   const [followUp, setFollowUp] = useState('');
   const [asking, setAsking] = useState(false);
   const [assistError, setAssistError] = useState('');
+  const [interviewOpen, setInterviewOpen] = useState(false);
   const dirty = draft !== question.answer;
 
   useEffect(() => {
@@ -104,6 +96,7 @@ function Editor({ question, aiMode, onUpdate, onAssistant }: {
   }
 
   async function assist(value: Mode, regenerate = false) {
+    setInterviewOpen(false);
     setMode(value);
     setAssistError('');
     const previous = question.assistant[value];
@@ -167,9 +160,11 @@ function Editor({ question, aiMode, onUpdate, onAssistant }: {
       <h2><Icon name="spark" /> AI 助教</h2>
       <p className="muted">{aiMode === 'live' ? '百炼实时模式。你的答案与 AI 反馈分别保存。' : '当前是离线演示。配置百炼后可启用实时解答。'}</p>
       <div className="actions">
-        {modes.map(option => <button key={option.value} className={mode === option.value ? 'choice chosen' : 'choice'} aria-pressed={mode === option.value} disabled={asking || saving || (option.value === 'check' && !draft.trim())} onClick={() => assist(option.value)}>{option.title}</button>)}
+        {modes.map(option => <button key={option.value} className={!interviewOpen && mode === option.value ? 'choice chosen' : 'choice'} aria-pressed={!interviewOpen && mode === option.value} disabled={asking || saving || (option.value === 'check' && !draft.trim())} onClick={() => assist(option.value)}>{option.title}</button>)}
+        <button className={interviewOpen ? 'choice chosen' : 'choice'} aria-expanded={interviewOpen} aria-controls={`interview-panel-${question.id}`} disabled={asking || saving} onClick={() => setInterviewOpen(previous => !previous)}>面试官追问</button>
       </div>
-      {mode && feedback && <div className="ai-response">
+      <InterviewChat questionId={question.id} answer={draft} open={interviewOpen} disabled={asking || saving} />
+      {!interviewOpen && mode && feedback && <div className="ai-response">
         <p className="muted">{feedback.source === 'mock' ? '离线示例' : feedback.source === 'live' ? '百炼反馈' : '此前保存的反馈'}</p>
         {mode === 'check' && feedback.verdict && <p className="check-result" role="status">检查结果：<strong>{checkResults[feedback.verdict]}</strong></p>}
         {mode === 'check' && feedback.checkedAnswer !== undefined && feedback.checkedAnswer !== draft && <p className="muted">答案已修改，请重新检查。</p>}
@@ -191,7 +186,7 @@ function Editor({ question, aiMode, onUpdate, onAssistant }: {
         </>}
       </div>}
       {asking && <p role="status" className="muted">正在请求 AI 反馈…</p>}
-      {assistError && <p role="alert" className="error">{assistError}</p>}
+      {!interviewOpen && assistError && <p role="alert" className="error">{assistError}</p>}
     </section>
   </>;
 }

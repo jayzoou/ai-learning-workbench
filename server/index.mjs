@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { questions } from './seed.mjs';
 import { readConfig } from './config.mjs';
 import { createTutor, tutorMode } from './tutor.mjs';
+import { createInterviewStore } from './interviews.mjs';
 
 const config = readConfig(process.env);
 const isDev = process.argv.includes('--dev');
@@ -52,6 +53,7 @@ const insert = db.prepare('INSERT INTO questions (id, payload, subjectId) VALUES
 const seed = db.prepare('INSERT INTO questions (id, payload, subjectId) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING');
 for (const question of questions) seed.run(question.id, JSON.stringify(question), defaultSubjectId);
 db.exec('COMMIT');
+const interviews = createInterviewStore(db);
 
 const listSubjects = db.prepare('SELECT id, name FROM subjects ORDER BY seq');
 const selectSubject = db.prepare('SELECT id FROM subjects WHERE id=?');
@@ -140,11 +142,56 @@ async function api(req, res, pathname) {
     }
   }
 
-  const match = pathname.match(/^\/api\/questions\/([a-z\d-]+)(?:\/(review|assist|follow-up))?$/);
+  const match = pathname.match(/^\/api\/questions\/([a-z\d-]+)(?:\/(review|assist|follow-up|interviews))?(?:\/([a-z\d-]+))?(?:\/(regenerate))?$/);
   if (!match) return respond(res, 404, { error: '找不到这个接口。' });
-  const [, id, action] = match;
+  const [, id, action, sessionId, interviewAction] = match;
+  if (sessionId && action !== 'interviews') return respond(res, 404, { error: '找不到这个接口。' });
+  if (interviewAction && (action !== 'interviews' || !sessionId)) return respond(res, 404, { error: '找不到这个接口。' });
   const row = select.get(id);
   if (!row) return respond(res, 404, { error: '找不到这道题。' });
+
+  if (action === 'interviews') {
+    const regenerating = interviewAction === 'regenerate';
+    const session = sessionId ? interviews.get(id, sessionId) : undefined;
+    if (sessionId && !session) return respond(res, 404, { error: '找不到这次面试聊天。' });
+    if (regenerating && req.method !== 'POST') return respond(res, 405, { error: '该操作暂不可用。' });
+    if (req.method === 'GET') {
+      return respond(res, 200, session ? { session } : { sessions: interviews.list(id) });
+    }
+    if (req.method !== 'POST') return respond(res, 405, { error: '该操作暂不可用。' });
+    const body = await readBody(req);
+    const answer = session ? session.answer : body.answer;
+    const message = regenerating ? session.messages.at(-2)?.text : typeof body.message === 'string' ? body.message.trim() : '';
+    if (!session && (typeof answer !== 'string' || !answer.trim() || answer.length > 16000)) {
+      return respond(res, 400, { error: '先写下自己的回答，再开始面试追问（最多 16000 字）。' });
+    }
+    if (session && !regenerating && (!message || body.message.length > 8000)) {
+      return respond(res, 400, { error: '请填写 1–8000 字的回答。' });
+    }
+    if (session && (!Number.isSafeInteger(body.expectedRevision) || body.expectedRevision < 0)) {
+      return respond(res, 400, { error: '聊天记录已失效，请刷新记录后继续。' });
+    }
+    if (session && body.expectedRevision !== session.revision) {
+      return respond(res, 409, { error: '这次聊天已有新消息，请刷新记录后继续。' });
+    }
+    if (session && !regenerating && session.needsRegeneration) {
+      return respond(res, 409, { error: '当前追问可能未生成完整，请先重新生成追问。' });
+    }
+    const controller = new AbortController();
+    const onDisconnect = () => controller.abort();
+    res.once('close', onDisconnect);
+    try {
+      const history = regenerating ? session.messages.slice(0, -2) : session?.messages;
+      const context = history?.length ? { kind: 'interview', messages: history, message } : undefined;
+      const reply = await askTutor(item(row), 'interview', answer, controller.signal, context);
+      if (res.destroyed || controller.signal.aborted) return;
+      const saved = regenerating ? interviews.replaceLast(session, reply) : session ? interviews.append(session, message, reply) : interviews.create(id, answer, reply);
+      if (!saved) return respond(res, 409, { error: '这次聊天已有新消息，请刷新记录后继续。' });
+      return respond(res, session ? 200 : 201, { session: saved, sessions: interviews.list(id) });
+    } finally {
+      res.off('close', onDisconnect);
+    }
+  }
 
   if (!action && req.method === 'PUT') {
     const { answer, schedule } = await readBody(req);
