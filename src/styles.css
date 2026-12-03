@@ -67,6 +67,12 @@ h1 { margin: 0 0 11px; font-size: clamp(25px, 3.4vw, 38px); line-height: 1.25; l
 h2 { font-size: 19px; line-height: 1.4; margin: 0 0 12px; }
 p { line-height: 1.65; }
 .question-heading p { margin: 0 0 10px; color: var(--muted); }
+.editable-question-title { cursor: text; border-radius: 6px; }
+.editable-question-title:hover { text-decoration: underline dotted #b8afd4 1px; text-underline-offset: 6px; }
+.question-title-editor { margin-bottom: 11px; }
+.question-title-editor .question-title-input { font-size: clamp(25px, 3.4vw, 38px); font-weight: 700; line-height: 1.25; letter-spacing: -.035em; padding: 8px 10px; }
+.question-title-editor p { margin: 6px 0 0; font-size: 13px; }
+.question-title-editor .error { color: #a02c40; }
 .source { font-size: 14px; }
 .card { border-radius: 17px; border: 1px solid var(--line); background: #fff; padding: clamp(16px, 2.6vw, 28px); margin: 0 0 14px; min-width: 0; }
 .card label { display: block; font-size: 14px; font-weight: 600; margin: 12px 0 7px; }

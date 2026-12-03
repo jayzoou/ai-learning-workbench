@@ -61,6 +61,7 @@ const insertSubject = db.prepare('INSERT INTO subjects (id, name) VALUES (?, ?) 
 const select = db.prepare('SELECT * FROM questions WHERE id = ?');
 const list = db.prepare('SELECT * FROM questions ORDER BY seq');
 const update = db.prepare('UPDATE questions SET answer=?, reviewAt=? WHERE id=?');
+const updateTitle = db.prepare("UPDATE questions SET payload=json_set(payload, '$.title', ?) WHERE id=?");
 const saveAssistant = db.prepare('UPDATE questions SET assistant=? WHERE id=?');
 const saveAttempt = db.prepare('INSERT INTO review_attempts (questionId, answer, needsPractice, createdAt) VALUES (?, ?, ?, ?)');
 const dayMs = 24 * 60 * 60 * 1000;
@@ -191,6 +192,15 @@ async function api(req, res, pathname) {
     } finally {
       res.off('close', onDisconnect);
     }
+  }
+
+  if (!action && req.method === 'PATCH') {
+    const { title } = await readBody(req);
+    if (typeof title !== 'string' || !title.trim() || title.trim().length > 250) {
+      return respond(res, 400, { error: '问题标题不能为空，且不能超过 250 个字符。' });
+    }
+    updateTitle.run(title.trim(), id);
+    return respond(res, 200, { question: item(select.get(id)) });
   }
 
   if (!action && req.method === 'PUT') {

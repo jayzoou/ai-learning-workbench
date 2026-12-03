@@ -2,6 +2,7 @@ import { StrictMode, useEffect, useState, type FormEvent, type ReactNode } from 
 import { createRoot } from 'react-dom/client';
 import { MarkdownContent } from './MarkdownContent';
 import { InterviewChat } from './InterviewChat';
+import { EditableQuestionTitle } from './EditableQuestionTitle';
 import { request, getError } from './api';
 import './styles.css';
 
@@ -45,10 +46,11 @@ function CheckResultDot({ verdict }: { verdict?: CheckVerdict }) {
 
 const formatDate = (value: number) => new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' }).format(value);
 
-function Editor({ question, aiMode, onUpdate, onAssistant }: {
+function Editor({ question, aiMode, onUpdate, onAssistant, onRename }: {
   question: Question; aiMode: AIMode;
   onUpdate: (value: Question) => void;
   onAssistant: (id: string, assistant: Assistant) => void;
+  onRename: (id: string, title: string) => void;
 }) {
   const draftKey = `workbench.draft.${question.id}`;
   const [draft, setDraft] = useState<string>(() => {
@@ -78,6 +80,11 @@ function Editor({ question, aiMode, onUpdate, onAssistant }: {
   function change(value: string) {
     setStatus('');
     setDraft(value);
+  }
+
+  async function renameTitle(title: string) {
+    const result = await request<{ question: Question }>(`/api/questions/${question.id}`, 'PATCH', { title });
+    onRename(question.id, result.question.title);
   }
 
   async function save(schedule = false) {
@@ -139,7 +146,7 @@ function Editor({ question, aiMode, onUpdate, onAssistant }: {
   return <>
     <header className="question-heading">
       <div className="topic">{question.topic}</div>
-      <h1>{question.title}</h1>
+      <EditableQuestionTitle title={question.title} disabled={saving || asking} onSave={renameTitle} />
       {question.detail && <p>{question.detail}</p>}
       {question.source && <a className="source" href={question.source} target="_blank" rel="noreferrer">阅读来源 <Icon name="link" size={15} /></a>}
     </header>
@@ -339,11 +346,16 @@ function App() {
   }
 
   function update(question: Question) {
-    setQuestions(previous => previous.map(item => item.id === question.id ? question : item));
+    // Answer/review saves must preserve a title renamed while their request was in flight.
+    setQuestions(previous => previous.map(item => item.id === question.id ? { ...question, title: item.title } : item));
   }
 
   function updateAssistant(id: string, assistant: Assistant) {
     setQuestions(previous => previous.map(item => item.id === id ? { ...item, assistant } : item));
+  }
+
+  function renameQuestion(id: string, title: string) {
+    setQuestions(previous => previous.map(item => item.id === id ? { ...item, title } : item));
   }
 
   return <div className="app">
@@ -383,7 +395,7 @@ function App() {
         {load === 'loading' && <p role="status">正在读取学习记录…</p>}
         {load === 'error' && <div className="card"><p role="alert">暂时无法读取学习记录。</p><button className="primary" onClick={refresh}>重新加载</button></div>}
         {load === 'ready' && <>
-          {selected && <div hidden={view !== 'study'}><Editor key={selected.id} question={selected} aiMode={aiMode} onUpdate={update} onAssistant={updateAssistant} /></div>}
+          {selected && <div hidden={view !== 'study'}><Editor key={selected.id} question={selected} aiMode={aiMode} onUpdate={update} onAssistant={updateAssistant} onRename={renameQuestion} /></div>}
           {view === 'study' && !selected && subject && <section className="card">
             <h1>{subject.name}</h1>
             <p className="muted">这个科目还没有问题。</p>
